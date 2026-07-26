@@ -1,0 +1,18 @@
+# Core
+numpy>=1.24.0
+sounddevice>=0.5.0
+pynput>=1.7.6
+
+# Transcription: MLX runs on the Apple Silicon GPU (default backend)
+mlx>=0.29.0
+mlx-whisper>=0.4.3
+
+# Transcription: CPU fallback, used with --backend cpu
+openai-whisper>=20240930
+
+# Voice activity detection
+silero-vad>=5.1
+
+# Menu bar indicator (AppKit). Ships with macOS Python in many setups; listed
+# explicitly so `pip install -r` works on a clean interpreter.
+pyobjc-framework-Cocoa>=10.0

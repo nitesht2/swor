@@ -1,0 +1,410 @@
+<div align="center">
+
+# swor
+
+**Offline voice dictation for macOS. Press a key, speak, and the text appears wherever your cursor is.**
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+![Platform](https://img.shields.io/badge/platform-macOS%2013%2B-lightgrey)
+![Apple Silicon](https://img.shields.io/badge/Apple%20Silicon-optimised-black)
+![Offline](https://img.shields.io/badge/network-never-brightgreen)
+
+*swor* (स्वर) is Nepali for **voice**.
+
+</div>
+
+---
+
+## What it is
+
+A single-file Python tool that turns speech into text in any macOS app. It runs
+Whisper `large-v3-turbo` on the Apple Silicon GPU, detects speech with Silero
+VAD, and pastes the result at your cursor.
+
+Nothing leaves your machine. No API key, no account, no network call after the
+one-time model download.
+
+```
+tap right Option  ->  speak  ->  text appears where you were typing
+```
+
+It works in every app because it does not integrate with any of them: the
+transcript goes on the clipboard and swor sends Cmd-V to whatever is in front.
+
+## Why it exists
+
+There are good commercial dictation apps for macOS (Wispr Flow, superwhisper,
+VoiceInk, Sotto). This one exists because:
+
+- **It is genuinely offline.** Audio never reaches a server.
+- **It knows your vocabulary.** Feed it your jargon and Whisper stops mishearing
+  it — see [Accuracy](#accuracy).
+- **It is ~1000 lines of readable Python.** Fork it, change it, understand it.
+
+## Requirements
+
+| | |
+|---|---|
+| OS | macOS 13 or later |
+| Hardware | Apple Silicon for the GPU backend. Intel works via `--backend cpu`, ~6x slower |
+| Python | 3.9+ (macOS system Python is fine) |
+| Disk | ~1.5 GB for the model, downloaded on first run |
+| RAM | ~320 MB resident while running |
+
+## Install
+
+```bash
+git clone https://github.com/nitesht2/swor.git
+cd swor
+python3 -m pip install --user -r requirements.txt
+./install.sh
+```
+
+To also run it at login as a background service:
+
+```bash
+./install.sh --service
+```
+
+### Grant Accessibility — required
+
+The global hotkey monitors keystrokes, which macOS blocks by default.
+
+**System Settings → Privacy & Security → Accessibility**, then add:
+
+| How you run swor | What to add |
+|---|---|
+| `./install.sh --service` | `swor.app` from this repo |
+| By hand in a terminal | your terminal app (Terminal, iTerm2, Ghostty…) |
+
+Without this the hotkey **silently does nothing** — no error, no warning.
+`swor --mode once` works without it and is a good way to confirm your mic and
+model are fine.
+
+> The service installer builds a small signed `.app` for exactly this reason. If
+> swor ran as bare `/usr/bin/python3`, the Accessibility grant would attach to
+> Apple's Python interpreter and be shared by every Python script on your
+> machine. The bundle gives swor its own identity.
+
+### Uninstall
+
+```bash
+./install.sh --uninstall   # removes the command and the service
+rm -rf ~/.swor             # also erases config and transcript history
+```
+
+## Usage
+
+```bash
+swor                  # short prompts: one block when you stop talking
+swor --stream         # long-form: pastes each sentence as you speak
+swor --help           # every option
+```
+
+Click into any text field, tap **right Option**, speak, stop. Text appears.
+
+### Modes
+
+| Mode | Starts | Stops |
+|---|---|---|
+| `toggle` *(default)* | tap the hotkey | tap again, or 1.2 s of silence |
+| `hold` | hold the hotkey | release it |
+| `once` | Enter in the terminal | 1.2 s of silence — needs no Accessibility grant |
+
+### Common options
+
+| Option | Effect |
+|---|---|
+| `--stream` | Long-form. Flushes a segment at each pause instead of one block at the end |
+| `--hotkey '<cmd_r>'` | Any [pynput](https://pynput.readthedocs.io/en/latest/keyboard.html) key spec |
+| `--cursor-hint` | Types a `…` at your cursor while listening, replaced by your text |
+| `--no-menubar` | Hide the menu bar indicator |
+| `--no-sound` | Silence the start/stop cues |
+| `--enter` | Press Return after pasting, everywhere |
+| `--output clipboard` | Copy instead of pasting |
+| `--backend cpu` | Use `openai-whisper` on CPU instead of MLX |
+| `--review [N]` | Print recent transcripts and exit |
+| `--list-devices` | List input devices, for `--device N` |
+
+### Do not bind an F-key
+
+macOS ships with `fnState = 0`, so F1–F12 act as their **special** functions.
+On a MacBook **F5 is Dictation** — bind swor to it and you fire Apple's
+dictation at the same time, getting underlined provisional text alongside
+swor's paste. Every F-key is claimed by something.
+
+The default is `<alt_r>`, the right Option key. macOS assigns nothing to a bare
+modifier tap. Note `alt_r` and not `alt`: plain `<alt>` also matches the left
+Option key and would fire on every `⌥` shortcut you type.
+
+## Knowing it is listening
+
+**Sound** *(on by default)* — Tink on start, Pop on stop, Basso when nothing was
+heard. Needs no screen attention.
+
+**Menu bar** *(on by default)* — `swor` idle, `swor ●` recording, `swor …`
+transcribing. Visible from every app.
+
+**At the cursor** — `--cursor-hint` writes a `…` into the field itself, then
+replaces it with your transcript. Not a window, so it cannot steal focus. It
+does put a character in your document, so avoid it where a stray keystroke is a
+command (vim in normal mode).
+
+## Accuracy
+
+Two knobs, both optional, both outside the source tree.
+
+**Vocabulary — prevention.** `~/.swor/vocab.txt`, one line of plain text, fed to
+Whisper as `initial_prompt`. Listed words become more likely to be emitted, so
+they get heard correctly the first time. This is the highest-leverage setting.
+
+```
+Technical vocabulary: BigQuery, Alteryx, dbt, Airflow, Kubernetes, Postgres.
+```
+
+**Replacements — repair.** `~/.swor/replacements.json`, for words the prompt
+does not rescue. Applied to the transcript before it is pasted.
+
+```json
+{
+  "big query": "BigQuery",
+  "all tricks": "Alteryx"
+}
+```
+
+You will not remember which words came out wrong, so swor logs every transcript
+to `~/.swor/history.jsonl` and reminds you after 25 of them:
+
+```bash
+swor --review        # scan for mistakes, then add the pairs you find
+```
+
+**Per-app behaviour.** `~/.swor/apps.json` decides whether Return is pressed
+after pasting, i.e. whether the message is sent.
+
+```json
+{
+  "Slack":  { "enter": true },
+  "Claude": { "enter": false }
+}
+```
+
+Anything unlisted defaults to paste-only. That default is deliberate: a wrong
+guess that sends a message cannot be undone.
+
+## Privacy
+
+- **No network.** After the one-time model download, swor makes no requests.
+  Transcription is local, on your GPU.
+- **`~/.swor` is `0700`, files inside are `0600`.** Owner-only.
+- **Transcripts are logged locally** to `~/.swor/history.jsonl` so `--review`
+  can work. Disable with `--no-log`; erase with `rm ~/.swor/history.jsonl`.
+- **The clipboard is restored** after each paste, so swor does not clobber what
+  you had copied.
+- **macOS blocks it in password fields.** When a secure input field has focus
+  the OS suppresses synthetic keystrokes *and* hides your hotkey from swor. That
+  is the system working as intended, and it applies to every dictation tool.
+
+## Performance
+
+Measured on an M4 MacBook Air, 4.7 s of speech, warm model:
+
+| Backend | Transcribe | Speed |
+|---|---|---|
+| `mlx` *(default)* | 1.02 s | **4.6x realtime** |
+| `cpu` | 7.28 s | 0.6x realtime |
+
+The model stays warm, so the load cost is paid once at startup, not per
+utterance.
+
+## How it works
+
+```
+hotkey (pynput, needs Accessibility)
+   |
+   v
+mic capture (sounddevice, 16 kHz, 512-sample blocks)
+   |
+   +--> Silero VAD  ->  speech? silence? when to stop?
+   |
+   v
+mlx-whisper large-v3-turbo on the GPU
+   |
+   v
+clean_transcript()  ->  de-loop, apply replacements
+   |
+   v
+clipboard + Cmd-V into the frontmost app, clipboard restored
+```
+
+### Silence detection
+
+Auto-stop uses **Silero VAD**, a small neural voice-activity detector, not a
+volume threshold. The difference is not academic:
+
+| Input | Volume gate | Silero |
+|---|---|---|
+| speech | speech | speech |
+| true silence | silence | silence |
+| fan / AC noise | **speech** ✗ | silence |
+| 60 Hz hum | **speech** ✗ | silence |
+
+With a fan running, a volume gate measures *zero* silence after an utterance and
+records until the hard cap. `--no-vad` reverts to that behaviour if you want to
+see it.
+
+Silence before any speech is treated differently from silence within an
+utterance: a stray keypress gives up after 6 s, while a mid-sentence pause gets
+1.2 s. Silence is also never sent to Whisper — handing it an empty recording is
+the main trigger for hallucinated repetition loops.
+
+### Long-form streaming
+
+`--stream` cuts a segment at every natural pause, transcribes it, and pastes it
+while you keep talking.
+
+```
+seg 1:  3.4s audio, 1.00s decode -> First sentence about the BigQuery pipeline.
+seg 2:  3.3s audio, 1.02s decode -> Second sentence about the Alteryx workflow.
+seg 3:  3.2s audio, 1.01s decode -> And the third one about gamma exposure.
+```
+
+Recording ends after 2.5 s of silence rather than 1.2 s, so an ordinary pause
+between sentences does not stop you.
+
+<details>
+<summary><b>Why not LocalAgreement, the standard streaming-Whisper algorithm?</b></summary>
+
+[ufal/whisper_streaming](https://github.com/ufal/whisper_streaming) is the
+canonical approach: re-transcribe a growing buffer every second and commit the
+word prefix that two consecutive hypotheses agree on. It was measured against
+this hardware and rejected.
+
+| | LocalAgreement-2 | pause segmentation |
+|---|---|---|
+| decode per step | 2.1–2.5 s (`large-v3-turbo`, word timestamps required) | 1.0 s per segment |
+| keeps up at 1 s steps? | **no** | n/a |
+| emitted text revised? | tentative tail can be | **never** |
+| implementation | ~150 lines of hypothesis-buffer state | ~40 lines |
+
+Word timestamps roughly double decode cost, and MLX pays a fixed 30-second
+encoder cost per call regardless of buffer length, so a once-per-second loop
+cannot keep up. Dropping to `small.en` would fit but costs the jargon accuracy
+that `vocab.txt` exists to protect.
+
+The deciding constraint is that swor pastes into a live text field. Pasted text
+cannot be retracted, so an approach whose output is final by construction beats
+one that is append-only only when implemented perfectly.
+
+Handy and VoiceInk reach the same conclusion from the other direction: both run
+real streaming models but keep tentative text in an overlay and paste exactly
+once.
+
+**Known rough edge:** each segment is decoded independently, so Whisper treats
+it as a complete utterance — it adds a period and capitalises the next segment.
+Reads slightly choppier than batch. Committed text is carried into the next
+segment's `initial_prompt`, capped at 200 characters, to soften this.
+
+</details>
+
+<details>
+<summary><b>Why is there no floating pill indicator?</b></summary>
+
+Every commercial tool in this space shows a bottom-centre floating pill on a
+non-activating `NSPanel`. `--overlay` implements exactly that, and it renders
+correctly — but ordering the panel front **activates the process**, taking focus
+from the app you are typing into and breaking the paste.
+
+| Indicator | Frontmost app while recording | Process activated |
+|---|---|---|
+| menu bar | unchanged | no |
+| `--overlay` pill | becomes the swor process | yes |
+
+Tested with `LSUIElement`, a real signed bundle, `orderFront_` vs
+`orderFrontRegardless`, `NSApplicationActivationPolicyProhibited`, and
+reactivating the previous app. None held. Those commercial apps ship genuine
+compiled binaries; the working path here would be `py2app` or a small Swift
+helper driven over a socket.
+
+`--overlay` is left in, warns on use, and is off by default. The menu bar
+indicator and `--cursor-hint` cover the same need without the problem.
+
+</details>
+
+## Configuration reference
+
+Everything lives in `~/.swor` (override with `SWOR_HOME`). All files optional.
+
+| File | Purpose |
+|---|---|
+| `vocab.txt` | One line of jargon, fed to Whisper as `initial_prompt` |
+| `replacements.json` | `{"heard": "meant"}` fix-ups applied before pasting |
+| `apps.json` | `{"Slack": {"enter": true}}` per-app send behaviour |
+| `history.jsonl` | Transcript log, read by `--review` |
+| `swor.log` | Service output, when installed with `--service` |
+| `swor.lock` | Single-instance lock, released automatically |
+
+Tuning constants — pause thresholds, segment lengths, VAD sensitivity — sit at
+the top of [`swor.py`](swor.py) with comments explaining each value.
+
+## Troubleshooting
+
+**The hotkey does nothing.**
+Accessibility is not granted, or was granted after the process started. Add the
+right app (see [above](#grant-accessibility--required)) and restart swor. If you
+toggled the grant while swor was running, macOS does not apply it retroactively.
+
+**`swor is already running`.**
+One instance owns the hotkey; two would paste twice. Stop the old one:
+
+```bash
+pkill -f swor.py && swor
+```
+
+**Text pastes twice.**
+Two instances were running. The lock above prevents this now; if you see it,
+check `ps aux | grep swor.py`.
+
+**Text arrives underlined.**
+Something else is dictating. Most likely Apple's own dictation, triggered by an
+F-key binding — F5 is the Dictation key. Underlined text is *provisional*
+composition text, which swor never produces.
+
+**Gibberish, or one word repeated many times.**
+A Whisper hallucination loop, triggered by silence or noise reaching the
+decoder. swor guards against this in three layers and discards degenerate
+output, so it should not reach your cursor. If it does, please open an issue
+with the offending text.
+
+**It records but nothing is transcribed.**
+Check the mic: `swor --list-devices`, then `swor --device N`. Confirm the model
+works at all with `swor --mode once`, which needs no Accessibility grant.
+
+**Service will not start.**
+
+```bash
+tail -30 ~/.swor/swor.log
+launchctl list | grep swor
+launchctl kickstart -k gui/$(id -u)/sh.swor.agent
+```
+
+## Contributing
+
+Issues and pull requests welcome. The tool is deliberately one readable file.
+
+If you are reporting a transcription problem, include the output of
+`swor --review 5` with anything private removed, plus your macOS and Python
+versions.
+
+## Acknowledgements
+
+- [OpenAI Whisper](https://github.com/openai/whisper) — the speech model
+- [mlx-whisper](https://github.com/ml-explore/mlx-examples/tree/main/whisper) — Apple Silicon GPU inference
+- [Silero VAD](https://github.com/snakers4/silero-vad) — voice activity detection
+- [pynput](https://github.com/moses-palmer/pynput) — global hotkeys
+- [ufal/whisper_streaming](https://github.com/ufal/whisper_streaming) — the streaming research this project measured itself against
+- [Handy](https://github.com/cjpais/Handy) and [VoiceInk](https://github.com/Beingpax/VoiceInk) — open-source dictation apps whose design decisions informed several here
+
+## License
+
+[MIT](LICENSE)

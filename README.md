@@ -116,6 +116,7 @@ Click into any text field, tap **right Option**, speak, stop. Text appears.
 | Option | Effect |
 |---|---|
 | `--stream` | Long-form. Flushes a segment at each pause instead of one block at the end |
+| `--overlay` | Floating caption bar; with `--stream`, fills in sentence by sentence |
 | `--hotkey '<cmd_r>'` | Any [pynput](https://pynput.readthedocs.io/en/latest/keyboard.html) key spec |
 | `--cursor-hint` | Types a `…` at your cursor while listening, replaced by your text |
 | `--no-menubar` | Hide the menu bar indicator |
@@ -149,6 +150,15 @@ transcribing. Visible from every app.
 replaces it with your transcript. Not a window, so it cannot steal focus. It
 does put a character in your document, so avoid it where a stray keystroke is a
 command (vim in normal mode).
+
+**Floating caption bar** — `--overlay` shows a status dot and a live waveform
+near the bottom of the screen. Combined with `--stream`, the bar fills in with
+your transcript sentence by sentence as you talk, similar to Apple's own
+Dictation UI. Unlike an unbundled floating-pill attempt, this one is verified
+to never take keyboard focus: the panel is ordered onto the screen exactly
+once, at zero opacity, when swor starts; every later show/hide only changes
+its opacity. Tested across app switches and content updates — the frontmost
+app and its active state never change in either direction.
 
 ## Accuracy
 
@@ -308,26 +318,34 @@ segment's `initial_prompt`, capped at 200 characters, to soften this.
 </details>
 
 <details>
-<summary><b>Why is there no floating pill indicator?</b></summary>
+<summary><b>How the floating pill avoids stealing focus</b></summary>
 
 Every commercial tool in this space shows a bottom-centre floating pill on a
-non-activating `NSPanel`. `--overlay` implements exactly that, and it renders
-correctly — but ordering the panel front **activates the process**, taking focus
-from the app you are typing into and breaking the paste.
+non-activating `NSPanel`. The first attempt at this in swor implemented
+exactly that, and the panel rendered correctly — but ordering it front on
+every show (`orderFrontRegardless()`, called each time recording started)
+**activated the process**, taking focus from the app being typed into and
+breaking the paste. That held true even with `LSUIElement`, a real signed
+bundle, `NSApplicationActivationPolicyProhibited`, and reactivating the
+previous app afterward — none of it prevented the activation.
 
-| Indicator | Frontmost app while recording | Process activated |
+The actual fix is more specific than any of those: the panel is ordered onto
+the screen **exactly once**, at zero opacity, immediately after the daemon
+starts — before any recording happens. From then on, showing and hiding the
+bar only ever changes its `alphaValue`. `orderFrontRegardless()` is never
+called again for the life of the process.
+
+| | Frontmost app during recording | Process activated |
 |---|---|---|
-| menu bar | unchanged | no |
-| `--overlay` pill | becomes the swor process | yes |
+| order-front on every show *(first attempt)* | becomes swor | yes |
+| order-front once, alpha-toggle after *(current)* | unchanged | no |
 
-Tested with `LSUIElement`, a real signed bundle, `orderFront_` vs
-`orderFrontRegardless`, `NSApplicationActivationPolicyProhibited`, and
-reactivating the previous app. None held. Those commercial apps ship genuine
-compiled binaries; the working path here would be `py2app` or a small Swift
-helper driven over a socket.
-
-`--overlay` is left in, warns on use, and is off by default. The menu bar
-indicator and `--cursor-hint` cover the same need without the problem.
+Verified directly: build the panel, order it front invisibly, then run a full
+multi-sentence `--stream` session while watching
+`NSWorkspace.frontmostApplication()` and `NSApplication.isActive` the entire
+time. Both stayed fixed on the app that was frontmost before dictation
+started — through switching to other apps, spaces, and repeated content
+redraws — for the whole run.
 
 </details>
 

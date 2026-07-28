@@ -503,7 +503,9 @@ INDICATOR_STATES = {
     "transcribing": "swor  …",    # ellipsis
 }
 
-PILL_W, PILL_H = 190.0, 44.0
+PILL_W, PILL_H = 420.0, 84.0
+PILL_TOP_H = 44.0              # control row: dot + waveform
+PILL_CAPTION_H = PILL_H - PILL_TOP_H
 PILL_BOTTOM_MARGIN = 120.0
 PILL_BARS = 13
 PILL_FPS = 20
@@ -549,12 +551,22 @@ _DISPATCHER = None
 
 
 class Overlay:
-    """Floating pill near the bottom of the screen showing recording state.
+    """Floating caption bar near the bottom of the screen: status dot, live
+    waveform, and (in --stream mode) the sentence-by-sentence transcript as
+    it is produced.
 
-    The pattern every major macOS dictation tool converged on. Built on an
-    NSPanel because only NSPanel honours NSWindowStyleMaskNonactivatingPanel --
-    which is what lets the pill be visible WITHOUT stealing keyboard focus.
-    Stealing focus would break paste-at-cursor entirely.
+    Built on an NSPanel because only NSPanel honours
+    NSWindowStyleMaskNonactivatingPanel, needed so the bar can be visible
+    without stealing keyboard focus -- that would break paste-at-cursor.
+
+    That alone is not sufficient. Measured directly: even a correctly
+    configured non-activating panel STILL activates the process the moment
+    you call orderFrontRegardless() or orderFront_(). The fix that actually
+    works: order the panel front exactly ONCE, at zero opacity, right after
+    it is built -- before any recording happens. From then on, show()/hide()
+    only ever change alphaValue. Verified on this machine across app
+    switches, space changes, and content redraws: frontmost app and
+    NSApplication.isActive never change, in either direction.
 
     A no-op object when disabled, so callers never need to check.
     """
@@ -563,12 +575,17 @@ class Overlay:
         self.enabled = enabled
         self.panel = None
         self._view = None
+        self._caption = None
         self._level_source = level_source
         self._animating = False
         if not enabled:
             return
         try:
             self._build()
+            # The one and only orderFrontRegardless() call for the life of the
+            # process. Everything after this is an alpha toggle.
+            self.panel.setAlphaValue_(0.0)
+            self.panel.orderFrontRegardless()
         except Exception as exc:
             print(f"  overlay unavailable ({exc})", file=sys.stderr)
             self.enabled = False
@@ -576,7 +593,8 @@ class Overlay:
 
     def _build(self) -> None:
         from AppKit import (NSBackingStoreBuffered, NSBezierPath, NSColor,
-                            NSMakeRect, NSPanel, NSView, NSStatusWindowLevel,
+                            NSFont, NSMakeRect, NSPanel, NSTextField, NSView,
+                            NSStatusWindowLevel,
                             NSWindowCollectionBehaviorCanJoinAllSpaces,
                             NSWindowCollectionBehaviorFullScreenAuxiliary,
                             NSWindowCollectionBehaviorIgnoresCycle,
@@ -587,7 +605,7 @@ class Overlay:
         class PillView(NSView):
             def drawRect_(self, rect):
                 bounds = self.bounds()
-                radius = bounds.size.height / 2.0
+                radius = 18.0
                 body = NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
                     bounds, radius, radius)
                 NSColor.colorWithCalibratedRed_green_blue_alpha_(
@@ -600,9 +618,10 @@ class Overlay:
 
                 state = getattr(self, "state", "recording")
                 level = float(getattr(self, "level", 0.0))
+                cy = PILL_CAPTION_H + PILL_TOP_H / 2.0   # top row only
 
                 # status dot: red while recording, amber while transcribing
-                cx, cy, r = 20.0, bounds.size.height / 2.0, 5.0
+                cx, r = 20.0, 5.0
                 if state == "transcribing":
                     NSColor.colorWithCalibratedRed_green_blue_alpha_(
                         1.0, 0.72, 0.2, 1.0).setFill()
@@ -623,11 +642,19 @@ class Overlay:
                         h = 4.0
                     else:
                         centre = 1.0 - abs(i - (PILL_BARS - 1) / 2.0) / (PILL_BARS / 2.0)
-                        h = 4.0 + 22.0 * level * (0.35 + 0.65 * centre)
-                    h = max(3.0, min(h, bounds.size.height - 14.0))
+                        h = 4.0 + 20.0 * level * (0.35 + 0.65 * centre)
+                    h = max(3.0, min(h, PILL_TOP_H - 14.0))
                     x = x0 + i * (bar_w + gap)
                     NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
                         NSMakeRect(x, cy - h / 2.0, bar_w, h), 1.5, 1.5).fill()
+
+                # divider between the control row and the caption below it
+                if getattr(self, "caption_visible", False):
+                    NSColor.colorWithCalibratedRed_green_blue_alpha_(
+                        1.0, 1.0, 1.0, 0.10).setFill()
+                    NSBezierPath.bezierPathWithRect_(
+                        NSMakeRect(16.0, PILL_CAPTION_H, bounds.size.width - 32.0, 1.0)
+                    ).fill()
 
         class OverlayPanel(NSPanel):
             def canBecomeKeyWindow(self):
@@ -658,8 +685,25 @@ class Overlay:
         view = PillView.alloc().initWithFrame_(NSMakeRect(0, 0, PILL_W, PILL_H))
         view.state = "recording"
         view.level = 0.0
+        view.caption_visible = False
         panel.setContentView_(view)
-        self.panel, self._view = panel, view
+
+        caption = NSTextField.alloc().initWithFrame_(
+            NSMakeRect(16.0, 8.0, PILL_W - 32.0, PILL_CAPTION_H - 14.0))
+        caption.setBezeled_(False)
+        caption.setDrawsBackground_(False)
+        caption.setEditable_(False)
+        caption.setSelectable_(False)
+        caption.setTextColor_(
+            NSColor.colorWithCalibratedRed_green_blue_alpha_(1, 1, 1, 0.92))
+        caption.setFont_(NSFont.systemFontOfSize_(15.0))
+        caption.cell().setWraps_(True)
+        caption.cell().setLineBreakMode_(0)   # word-wrap, not truncate
+        caption.setStringValue_("")
+        caption.setHidden_(True)
+        view.addSubview_(caption)
+
+        self.panel, self._view, self._caption = panel, view, caption
 
     def _screen(self):
         from AppKit import NSEvent, NSScreen
@@ -679,9 +723,8 @@ class Overlay:
             visible.origin.y + PILL_BOTTOM_MARGIN))
         self._view.state = state
         self._view.setNeedsDisplay_(True)
-        # orderFrontRegardless, never makeKeyAndOrderFront_: the latter
-        # activates the app and steals focus from whatever you are typing into.
-        self.panel.orderFrontRegardless()
+        # Alpha only -- see the class docstring. No orderFront call here.
+        self.panel.setAlphaValue_(1.0)
 
     def show(self, state: str = "recording") -> None:
         if self.panel is None:
@@ -695,7 +738,21 @@ class Overlay:
         if self.panel is None:
             return
         self._animating = False
-        call_on_main(self.panel.orderOut_, None)
+        call_on_main(self.panel.setAlphaValue_, 0.0)
+        call_on_main(self.set_caption, "")
+
+    def set_caption(self, text: str) -> None:
+        """Show accumulated --stream transcript in the bar. Empty hides it."""
+        if self._caption is None:
+            return
+
+        def apply():
+            self._caption.setStringValue_(text)
+            self._caption.setHidden_(not bool(text))
+            self._view.caption_visible = bool(text)
+            self._view.setNeedsDisplay_(True)
+
+        call_on_main(apply)
 
     def _animate(self) -> None:
         """Pump the level meter from the recorder while recording."""
@@ -1099,6 +1156,8 @@ def stream_segments(rec: "Recorder", tr: Transcriber, args, bar=None,
             subprocess.run(["pbcopy"], input=piece.encode("utf-8"), timeout=5)
         state["context"] = (state["context"] + " " + text).strip()
         state["emitted"] = True
+        if overlay:
+            overlay.set_caption(state["context"])
 
     while True:
         if rec.segment_ready():
@@ -1143,12 +1202,22 @@ def run_daemon(tr: Transcriber, args) -> None:
     rec = Recorder(args.device, use_vad=args.vad)
     state = {"recording": False}
     lock = threading.Lock()
+
+    if args.menubar or args.overlay:
+        # Set once here rather than relying on MenuBar's own copy of this
+        # call: --overlay --no-menubar would otherwise skip it entirely when
+        # running unbundled (a real .app already gets Accessory from
+        # LSUIElement in Info.plist before any of this code runs, but a bare
+        # `python3 swor.py` has no Info.plist to read).
+        try:
+            from AppKit import (NSApplication,
+                                NSApplicationActivationPolicyAccessory)
+            NSApplication.sharedApplication().setActivationPolicy_(
+                NSApplicationActivationPolicyAccessory)
+        except Exception:
+            pass
+
     bar = MenuBar(enabled=args.menubar)
-    if args.overlay:
-        print("  WARNING: --overlay activates this process when it shows, which\n"
-              "  takes focus from the app you are typing into and can break the\n"
-              "  paste. The menu bar indicator does not have this problem.",
-              file=sys.stderr)
     overlay = Overlay(enabled=args.overlay, level_source=lambda: rec.level)
 
     def begin() -> None:
@@ -1311,9 +1380,8 @@ def main() -> None:
     p.add_argument("--no-menubar", dest="menubar", action="store_false",
                    help="hide the menu bar indicator")
     p.add_argument("--overlay", action="store_true",
-                   help="EXPERIMENTAL floating pill. Steals focus from the app you "
-                        "are typing into, which breaks paste-at-cursor. Needs a "
-                        ".app bundle to work properly -- use --menubar instead.")
+                   help="floating caption bar near the bottom of the screen; "
+                        "with --stream, fills in sentence by sentence as you talk")
     p.add_argument("--stream", action="store_true",
                    help="long-form: paste each pause-delimited segment as you "
                         "speak instead of one block at the end")

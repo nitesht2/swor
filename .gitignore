@@ -19,6 +19,10 @@ graphify-out/
 # macOS
 .DS_Store
 
+# Local environment. swor needs no secrets, but keep any local overrides out.
+.env
+.env.*
+
 # Never commit user data. swor stores transcripts, vocabulary and app rules in
 # ~/.swor by default; these patterns are a guard in case anyone points
 # SWOR_HOME at the repo.

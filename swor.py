@@ -6,8 +6,8 @@ transcript is pasted at your cursor. Runs on the Apple Silicon GPU via MLX,
 falls back to openai-whisper on CPU.
 
 Usage:
-    swor                       # daemon: F5 toggles recording, paste at cursor
-    swor --mode hold           # hold F5 to record, release to transcribe
+    swor                       # daemon: right Option toggles recording, paste at cursor
+    swor --mode hold           # hold right Option to record, release to transcribe
     swor --mode once           # single utterance, driven from the terminal
     swor --hotkey '<f13>'      # different key
     swor --enter               # press Return after pasting (chat apps)

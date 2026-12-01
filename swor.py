@@ -378,14 +378,14 @@ def show_review(limit: int) -> None:
         return
 
     print(f"\n  Last {min(limit, len(rows))} of {len(rows)} transcripts")
-    print("  Scan for wrong words. Each one you find becomes a line in")
-    print("  CUSTOM_REPLACEMENTS near the top of swor.py.\n")
+    print("  Scan for wrong words. Each one you find becomes a")
+    print('  {"heard": "meant"} pair in replacements.json.\n')
     for row in rows[-limit:]:
         when = row.get("at", "")[5:16].replace("T", " ")
         app = (row.get("app") or "?")[:12]
         print(f"  {when}  {app:<12}  {row.get('text','')}")
     print(f"\n  Full log: {HISTORY_PATH}")
-    print("  Edit the dict:  $EDITOR ~/Projects/swor/swor.py\n")
+    print(f"  Edit the pairs: $EDITOR {REPLACEMENTS_PATH}\n")
 
 
 CURSOR_HINT = "…"       # one character, so one Shift-Left removes it
@@ -1416,7 +1416,7 @@ def main() -> None:
         count = len(read_history())
         if count >= NUDGE_AFTER:
             print(f"  {count} transcripts logged -- run 'swor --review' to spot "
-                  f"words to add to CUSTOM_REPLACEMENTS", file=sys.stderr)
+                  f"words to add to {REPLACEMENTS_PATH}", file=sys.stderr)
 
     language = None if args.lang == "auto" else args.lang
     tr = Transcriber(backend=args.backend, language=language)
